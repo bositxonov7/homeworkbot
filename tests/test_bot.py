@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
-import pytest
 from telegram import Chat, ChatMember
 from telegram.error import Forbidden
 
@@ -23,32 +22,27 @@ from bot import (
 )
 from broadcaster import broadcast_homework
 from config import Settings
-from db import (
-    get_active_recipients,
-    get_homework,
-    init_db,
-    set_homework,
-    sync_homeworks_from_json,
-    upsert_recipient,
-)
+from db import get_active_recipients, init_db, upsert_recipient
 from health import start_health_server
+from homework_schedule import get_lesson_for_date, get_upcoming_lessons
 
 
-def _make_settings(tmp_path: Path) -> Settings:
+def _make_settings(tmp_path: Path, overrides: dict | None = None) -> Settings:
     hw_file = tmp_path / "homeworks.json"
     hw_file.write_text(
         json.dumps(
             {
-                "monday": {
+                "schedule": {
+                    "start_date": "2026-11-30",
+                    "weekdays": [0, 2, 4],
+                    "vocab_start": 19,
+                    "vocab_step": 2,
+                    "reading_start": 36,
+                    "reading_step": 4,
+                    "grammar": "revision",
                     "title": "Homework",
-                    "items": [
-                        "Vocabulary: 19-20 unitlar",
-                        "Reading: 36-37-38-39 betlar",
-                        "Grammar: revision",
-                    ],
                 },
-                "wednesday": {"title": "Homework", "items": []},
-                "friday": {"title": "Homework", "items": []},
+                "overrides": overrides or {},
             },
             ensure_ascii=False,
         ),
@@ -65,39 +59,63 @@ def _make_settings(tmp_path: Path) -> Settings:
     )
 
 
-def test_sync_homeworks_and_monday_format(tmp_path: Path) -> None:
+def test_automatic_mwf_progression_and_non_lesson_days(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
-    init_db(settings.db_path)
-    synced = sync_homeworks_from_json(settings.db_path, settings.homeworks_file)
 
-    assert "monday" in synced
-    assert "wednesday" not in synced
-    assert "friday" not in synced
+    mon = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 11, 30))
+    tue = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 1))
+    wed = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 2))
+    fri = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 4))
+    next_mon = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 7))
 
-    monday_text = get_homework(settings.db_path, "monday")
-    assert monday_text == (
+    assert tue is None
+    assert mon is not None and mon.content == (
         "Homework\n\n"
         "• Vocabulary: 19-20 unitlar\n"
         "• Reading: 36-37-38-39 betlar\n"
         "• Grammar: revision"
     )
-
-
-def test_set_homework_updates_db_and_json(tmp_path: Path) -> None:
-    settings = _make_settings(tmp_path)
-    init_db(settings.db_path)
-
-    formatted = set_homework(
-        settings.db_path,
-        "wednesday",
-        items=["Vocabulary: 21-22 unitlar", "Listening: Test 4"],
-        json_path=settings.homeworks_file,
+    assert wed is not None and wed.content == (
+        "Homework\n\n"
+        "• Vocabulary: 21-22 unitlar\n"
+        "• Reading: 40-41-42-43 betlar\n"
+        "• Grammar: revision"
     )
-    assert formatted.startswith("Homework\n\n")
-    assert get_homework(settings.db_path, "wednesday") == formatted
+    assert fri is not None and fri.content == (
+        "Homework\n\n"
+        "• Vocabulary: 23-24 unitlar\n"
+        "• Reading: 44-45-46-47 betlar\n"
+        "• Grammar: revision"
+    )
+    assert next_mon is not None and next_mon.content == (
+        "Homework\n\n"
+        "• Vocabulary: 25-26 unitlar\n"
+        "• Reading: 48-49-50-51 betlar\n"
+        "• Grammar: revision"
+    )
 
-    saved_json = json.loads(settings.homeworks_file.read_text(encoding="utf-8"))
-    assert saved_json["wednesday"]["items"] == ["Vocabulary: 21-22 unitlar", "Listening: Test 4"]
+
+def test_date_override_replaces_single_day_without_breaking_progression(tmp_path: Path) -> None:
+    settings = _make_settings(
+        tmp_path,
+        overrides={"2026-12-02": {"title": "Homework", "items": ["Mock Exam preparation"]}},
+    )
+
+    wed = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 2))
+    fri = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 4))
+
+    assert wed is not None and wed.is_override is True
+    assert "Mock Exam preparation" in wed.content
+    assert fri is not None and fri.is_override is False
+    assert "Vocabulary: 23-24 unitlar" in fri.content
+
+    upcoming = get_upcoming_lessons(settings.homeworks_file, datetime.date(2026, 11, 30), count=4)
+    assert [u.target_date.isoformat() for u in upcoming] == [
+        "2026-11-30",
+        "2026-12-02",
+        "2026-12-04",
+        "2026-12-07",
+    ]
 
 
 def test_broadcast_sends_deduplicates_and_deactivates_forbidden(tmp_path: Path) -> None:
@@ -116,14 +134,13 @@ def test_broadcast_sends_deduplicates_and_deactivates_forbidden(tmp_path: Path) 
                 raise Forbidden("Forbidden: bot was blocked by the user")
             sent_messages.append((chat_id, text))
 
-    monday_noon = datetime.datetime(2026, 11, 30, 12, 0, tzinfo=settings.timezone)
+    wed_noon = datetime.datetime(2026, 12, 2, 12, 0, tzinfo=settings.timezone)
     res1 = asyncio.run(
         broadcast_homework(
             FakeBot(),
             settings.db_path,
-            "monday",
-            monday_noon,
-            homeworks_file=settings.homeworks_file,
+            settings.homeworks_file,
+            wed_noon,
             send_delay_seconds=0,
         )
     )
@@ -132,20 +149,21 @@ def test_broadcast_sends_deduplicates_and_deactivates_forbidden(tmp_path: Path) 
     assert res1.failed == 1
     assert res1.skipped_already_sent == 0
     assert [cid for cid, _ in sent_messages] == [-100111, 222]
+    assert "Vocabulary: 21-22 unitlar" in sent_messages[0][1]
+    assert "Reading: 40-41-42-43 betlar" in sent_messages[0][1]
 
-    # Blocked user must be deactivated
+    # Blocked user deactivated
     active_ids = [r["chat_id"] for r in get_active_recipients(settings.db_path)]
     assert active_ids == [-100111, 222]
 
-    # Running again same day without force skips already-sent chats
+    # Duplicate send on same date skipped
     sent_messages.clear()
     res2 = asyncio.run(
         broadcast_homework(
             FakeBot(),
             settings.db_path,
-            "monday",
-            monday_noon,
-            homeworks_file=settings.homeworks_file,
+            settings.homeworks_file,
+            wed_noon,
             send_delay_seconds=0,
         )
     )
@@ -153,24 +171,23 @@ def test_broadcast_sends_deduplicates_and_deactivates_forbidden(tmp_path: Path) 
     assert res2.skipped_already_sent == 2
     assert sent_messages == []
 
-    # Empty Wednesday skips cleanly
+    # Non-lesson day (Tuesday) skips cleanly
+    tue_noon = datetime.datetime(2026, 12, 1, 12, 0, tzinfo=settings.timezone)
     res3 = asyncio.run(
         broadcast_homework(
             FakeBot(),
             settings.db_path,
-            "wednesday",
-            monday_noon,
-            homeworks_file=settings.homeworks_file,
+            settings.homeworks_file,
+            tue_noon,
             send_delay_seconds=0,
         )
     )
-    assert res3.skipped_reason == "no_homework"
+    assert res3.skipped_reason == "no_lesson"
 
 
 def test_handlers_and_chat_member_tracking(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     init_db(settings.db_path)
-    sync_homeworks_from_json(settings.db_path, settings.homeworks_file)
 
     context = SimpleNamespace(
         application=SimpleNamespace(bot_data={"settings": settings}),
@@ -189,7 +206,7 @@ def test_handlers_and_chat_member_tracking(tmp_path: Path) -> None:
     assert [r["chat_id"] for r in get_active_recipients(settings.db_path)] == [999]
     reply_mock.assert_awaited_once()
 
-    # /homework returns homework
+    # /homework returns a valid formatted lesson
     hw_reply = AsyncMock()
     hw_update = SimpleNamespace(
         effective_chat=start_update.effective_chat,
@@ -198,9 +215,10 @@ def test_handlers_and_chat_member_tracking(tmp_path: Path) -> None:
     asyncio.run(homework_command(hw_update, context))
     hw_text = hw_reply.await_args.args[0]
     assert "Homework" in hw_text
-    assert "Vocabulary: 19-20 unitlar" in hw_text
+    assert "Vocabulary:" in hw_text
+    assert "Grammar: revision" in hw_text
 
-    # /status returns full schedule for Mon/Wed/Fri
+    # /status returns full progression schedule
     status_reply = AsyncMock()
     status_update = SimpleNamespace(
         effective_chat=start_update.effective_chat,
@@ -208,12 +226,10 @@ def test_handlers_and_chat_member_tracking(tmp_path: Path) -> None:
     )
     asyncio.run(status_command(status_update, context))
     status_text = status_reply.await_args.args[0]
-    assert "Dushanba" in status_text
-    assert "Chorshanba" in status_text
-    assert "Juma" in status_text
+    assert "Dushanba, Chorshanba, Juma" in status_text
     assert "12:00" in status_text
-    assert "Reading: 36-37-38-39 betlar" in status_text
-    assert "(kiritilmagan)" in status_text
+    assert "Vocabulary +2 unit" in status_text
+    assert "Reading +4 bet" in status_text
 
     # Added to a group via my_chat_member
     added_update = SimpleNamespace(

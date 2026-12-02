@@ -12,11 +12,10 @@ from telegram.error import Forbidden, RetryAfter, TelegramError
 from db import (
     deactivate_recipient,
     get_active_recipients,
-    get_homework,
     log_send,
-    sync_homeworks_from_json,
     was_sent_for_date,
 )
+from homework_schedule import get_lesson_for_date
 
 logger = logging.getLogger(__name__)
 
@@ -53,36 +52,34 @@ async def _send_with_retry(bot: MessageSender, chat_id: int, text: str) -> None:
 async def broadcast_homework(
     bot: MessageSender,
     db_path: Path,
-    weekday: str,
+    homeworks_file: Path,
     now: datetime,
     *,
     force: bool = False,
-    homeworks_file: Path | None = None,
     send_delay_seconds: float = 0.05,
 ) -> BroadcastResult:
-    """Send the scheduled weekday homework to all active groups and users."""
-    if homeworks_file is not None:
-        sync_homeworks_from_json(db_path, homeworks_file)
+    """Send today's scheduled homework to all active groups and users."""
+    target_date = now.date()
+    sent_date = target_date.isoformat()
+    lesson = get_lesson_for_date(homeworks_file, target_date)
 
-    sent_date = now.date().isoformat()
-    content = get_homework(db_path, weekday)
-    if not content:
-        logger.info("No homework configured for weekday=%s; skipping broadcast.", weekday)
+    if lesson is None:
+        logger.info("No lesson scheduled for date=%s; skipping broadcast.", sent_date)
         return BroadcastResult(
-            weekday=weekday,
+            weekday=target_date.strftime("%A").lower(),
             sent_date=sent_date,
             total_recipients=0,
             sent=0,
             failed=0,
             skipped_already_sent=0,
-            skipped_reason="no_homework",
+            skipped_reason="no_lesson",
         )
 
     recipients = get_active_recipients(db_path)
     if not recipients:
         logger.info("No active recipients registered; skipping broadcast.")
         return BroadcastResult(
-            weekday=weekday,
+            weekday=lesson.weekday_name,
             sent_date=sent_date,
             total_recipients=0,
             sent=0,
@@ -97,37 +94,38 @@ async def broadcast_homework(
 
     for recipient in recipients:
         chat_id = int(recipient["chat_id"])
-        if not force and was_sent_for_date(db_path, sent_date, weekday, chat_id):
+        if not force and was_sent_for_date(db_path, sent_date, lesson.weekday_name, chat_id):
             skipped_count += 1
             continue
 
         try:
-            await _send_with_retry(bot, chat_id, content)
-            log_send(db_path, sent_date, weekday, chat_id, "sent")
+            await _send_with_retry(bot, chat_id, lesson.content)
+            log_send(db_path, sent_date, lesson.weekday_name, chat_id, "sent")
             sent_count += 1
         except Forbidden as exc:
             logger.warning("Bot blocked/removed from chat %s (%s); deactivating.", chat_id, exc)
             deactivate_recipient(db_path, chat_id)
-            log_send(db_path, sent_date, weekday, chat_id, "failed", str(exc))
+            log_send(db_path, sent_date, lesson.weekday_name, chat_id, "failed", str(exc))
             failed_count += 1
         except TelegramError as exc:
             logger.error("Failed sending homework to chat %s: %s", chat_id, exc)
-            log_send(db_path, sent_date, weekday, chat_id, "failed", str(exc))
+            log_send(db_path, sent_date, lesson.weekday_name, chat_id, "failed", str(exc))
             failed_count += 1
 
         if send_delay_seconds > 0:
             await asyncio.sleep(send_delay_seconds)
 
     logger.info(
-        "Broadcast finished weekday=%s date=%s sent=%d failed=%d skipped=%d",
-        weekday,
+        "Broadcast finished weekday=%s date=%s lesson=%d sent=%d failed=%d skipped=%d",
+        lesson.weekday_name,
         sent_date,
+        lesson.lesson_number,
         sent_count,
         failed_count,
         skipped_count,
     )
     return BroadcastResult(
-        weekday=weekday,
+        weekday=lesson.weekday_name,
         sent_date=sent_date,
         total_recipients=len(recipients),
         sent=sent_count,

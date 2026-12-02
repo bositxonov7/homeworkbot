@@ -1,18 +1,13 @@
 {
-  "monday": {
-    "title": "Homework",
-    "items": [
-      "Vocabulary: 19-20 unitlar",
-      "Reading: 36-37-38-39 betlar",
-      "Grammar: revision"
-    ]
+  "schedule": {
+    "start_date": "2026-11-30",
+    "weekdays": [0, 2, 4],
+    "vocab_start": 19,
+    "vocab_step": 2,
+    "reading_start": 36,
+    "reading_step": 4,
+    "grammar": "revision",
+    "title": "Homework"
   },
-  "wednesday": {
-    "title": "Homework",
-    "items": []
-  },
-  "friday": {
-    "title": "Homework",
-    "items": []
-  }
+  "overrides": {}
 }

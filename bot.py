@@ -17,17 +17,13 @@ from telegram.ext import (
 
 from broadcaster import broadcast_homework
 from config import Settings, load_settings
+from db import deactivate_recipient, init_db, upsert_recipient
 from health import start_health_server
-from db import (
-    PYTHON_WEEKDAY_TO_NAME,
-    VALID_WEEKDAYS,
-    WEEKDAY_LABELS_UZ,
-    deactivate_recipient,
-    get_all_homeworks,
-    get_relevant_homework,
-    init_db,
-    sync_homeworks_from_json,
-    upsert_recipient,
+from homework_schedule import (
+    get_relevant_lesson,
+    get_upcoming_lessons,
+    load_schedule_and_overrides,
+    strip_homework_header,
 )
 
 logging.basicConfig(
@@ -106,7 +102,7 @@ async def stop_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def homework_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Register chat if needed and reply with the current homework."""
+    """Register chat if needed and reply with today's or next scheduled homework."""
     chat = update.effective_chat
     message = update.effective_message
     if chat is None or message is None:
@@ -114,32 +110,19 @@ async def homework_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     settings = _get_settings(context)
     _register_chat(settings, chat)
-    sync_homeworks_from_json(settings.db_path, settings.homeworks_file)
 
-    now = datetime.datetime.now(settings.timezone)
-    relevant = get_relevant_homework(settings.db_path, now)
-    if relevant is None:
-        await message.reply_text("Hozircha uyga vazifa ro'yxati kiritilmagan.")
-        return
+    today = datetime.datetime.now(settings.timezone).date()
+    lesson = get_relevant_lesson(settings.homeworks_file, today)
 
-    weekday, content = relevant
-    today_name = PYTHON_WEEKDAY_TO_NAME.get(now.weekday())
-    if weekday == today_name:
-        await message.reply_text(content)
+    if lesson.target_date == today:
+        await message.reply_text(lesson.content)
     else:
-        day_label = WEEKDAY_LABELS_UZ.get(weekday, weekday)
-        await message.reply_text(f"({day_label} uchun)\n\n{content}")
-
-
-def _strip_homework_header(content: str) -> str:
-    lines = content.strip().splitlines()
-    if lines and lines[0].strip().lower() == "homework":
-        return "\n".join(lines[1:]).strip()
-    return content.strip()
+        date_str = lesson.target_date.strftime("%d.%m.%Y")
+        await message.reply_text(f"({lesson.weekday_uz}, {date_str} uchun)\n\n{lesson.content}")
 
 
 async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Show the full Mon/Wed/Fri schedule and all configured homeworks."""
+    """Show the automatic Mon/Wed/Fri schedule and upcoming lessons."""
     chat = update.effective_chat
     message = update.effective_message
     if chat is None or message is None:
@@ -147,19 +130,26 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     settings = _get_settings(context)
     _register_chat(settings, chat)
-    sync_homeworks_from_json(settings.db_path, settings.homeworks_file)
-    all_hw = get_all_homeworks(settings.db_path)
+
+    today = datetime.datetime.now(settings.timezone).date()
+    config, _ = load_schedule_and_overrides(settings.homeworks_file)
+    upcoming = get_upcoming_lessons(settings.homeworks_file, today, count=6)
 
     schedule_time = f"{settings.send_hour:02d}:{settings.send_minute:02d}"
     sections = [
         "📅 Dars va uyga vazifalar jadvali",
         f"⏰ Yuborish vaqti: Dushanba, Chorshanba, Juma — {schedule_time} ({settings.timezone_name})",
+        (
+            f"🔄 Tartib: har darsda Vocabulary +{config.vocab_step} unit, "
+            f"Reading +{config.reading_step} bet, Grammar: {config.grammar}"
+        ),
     ]
-    for day in VALID_WEEKDAYS:
-        day_label = WEEKDAY_LABELS_UZ.get(day, day.title())
-        raw = all_hw.get(day)
-        body = _strip_homework_header(raw) if raw else "(kiritilmagan)"
-        sections.append(f"\n📌 {day_label}:\n{body}")
+
+    for lesson in upcoming:
+        date_str = lesson.target_date.strftime("%d.%m.%Y")
+        tag = " (bugun)" if lesson.target_date == today else ""
+        body = strip_homework_header(lesson.content)
+        sections.append(f"\n📌 {date_str} — {lesson.weekday_uz}{tag}:\n{body}")
 
     await message.reply_text("\n".join(sections))
 
@@ -226,17 +216,12 @@ async def scheduled_homework_job(context: ContextTypes.DEFAULT_TYPE) -> None:
     """Run on Mon/Wed/Fri at the configured hour/minute to broadcast homework."""
     settings = _get_settings(context)
     now = datetime.datetime.now(settings.timezone)
-    weekday = PYTHON_WEEKDAY_TO_NAME.get(now.weekday())
-    if weekday is None:
-        logger.warning("Scheduled job triggered on unexpected weekday=%s", now.weekday())
-        return
 
     await broadcast_homework(
         bot=context.bot,
         db_path=settings.db_path,
-        weekday=weekday,
-        now=now,
         homeworks_file=settings.homeworks_file,
+        now=now,
     )
 
 
@@ -253,9 +238,9 @@ async def post_init(application: Application[Any, Any, Any, Any, Any, Any]) -> N
 
 
 def build_application(settings: Settings) -> Application[Any, Any, Any, Any, Any, Any]:
-    """Initialize DB, sync homeworks, and construct the configured Application."""
+    """Initialize DB, verify schedule config, and construct the Application."""
     init_db(settings.db_path)
-    sync_homeworks_from_json(settings.db_path, settings.homeworks_file)
+    load_schedule_and_overrides(settings.homeworks_file)
 
     application = Application.builder().token(settings.bot_token).post_init(post_init).build()
     application.bot_data["settings"] = settings
