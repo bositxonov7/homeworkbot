@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: homework-bot
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: BOT_TOKEN
+        sync: false
+      - key: TIMEZONE
+        value: Asia/Tashkent
+      - key: SEND_HOUR
+        value: "12"
+      - key: SEND_MINUTE
+        value: "0"

@@ -1,0 +1,18 @@
+[Unit]
+Description=Homework Telegram Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kali
+WorkingDirectory=/home/kali/.gemini/antigravity/scratch/homework_bot
+ExecStart=/home/kali/.gemini/antigravity/scratch/homework_bot/venv/bin/python bot.py
+Restart=always
+RestartSec=10
+Environment=TZ=Asia/Tashkent
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,18 @@
+{
+  "monday": {
+    "title": "Homework",
+    "items": [
+      "Vocabulary: 19-20 unitlar",
+      "Reading: 36-37-38-39 betlar",
+      "Grammar: revision"
+    ]
+  },
+  "wednesday": {
+    "title": "Homework",
+    "items": []
+  },
+  "friday": {
+    "title": "Homework",
+    "items": []
+  }
+}
