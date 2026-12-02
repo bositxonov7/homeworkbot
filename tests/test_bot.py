@@ -13,7 +13,14 @@ import pytest
 from telegram import Chat, ChatMember
 from telegram.error import Forbidden
 
-from bot import build_application, homework_command, start_command, stop_command, track_my_chat_member
+from bot import (
+    build_application,
+    homework_command,
+    start_command,
+    status_command,
+    stop_command,
+    track_my_chat_member,
+)
 from broadcaster import broadcast_homework
 from config import Settings
 from db import (
@@ -192,6 +199,21 @@ def test_handlers_and_chat_member_tracking(tmp_path: Path) -> None:
     hw_text = hw_reply.await_args.args[0]
     assert "Homework" in hw_text
     assert "Vocabulary: 19-20 unitlar" in hw_text
+
+    # /status returns full schedule for Mon/Wed/Fri
+    status_reply = AsyncMock()
+    status_update = SimpleNamespace(
+        effective_chat=start_update.effective_chat,
+        effective_message=SimpleNamespace(reply_text=status_reply),
+    )
+    asyncio.run(status_command(status_update, context))
+    status_text = status_reply.await_args.args[0]
+    assert "Dushanba" in status_text
+    assert "Chorshanba" in status_text
+    assert "Juma" in status_text
+    assert "12:00" in status_text
+    assert "Reading: 36-37-38-39 betlar" in status_text
+    assert "(kiritilmagan)" in status_text
 
     # Added to a group via my_chat_member
     added_update = SimpleNamespace(

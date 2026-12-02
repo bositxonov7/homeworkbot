@@ -20,8 +20,10 @@ from config import Settings, load_settings
 from health import start_health_server
 from db import (
     PYTHON_WEEKDAY_TO_NAME,
+    VALID_WEEKDAYS,
     WEEKDAY_LABELS_UZ,
     deactivate_recipient,
+    get_all_homeworks,
     get_relevant_homework,
     init_db,
     sync_homeworks_from_json,
@@ -77,13 +79,15 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             f"Bot Dushanba, Chorshanba va Juma kunlari soat {schedule_text} da uyga vazifani yuboradi.\n\n"
             "Buyruqlar:\n"
             "/homework — joriy uyga vazifani ko'rish\n"
+            "/status — barcha dars jadvalini ko'rish\n"
             "/stop — obunani bekor qilish"
         )
     else:
         await message.reply_text(
             f"Guruh muvaffaqiyatli ro'yxatga olindi! Dushanba, Chorshanba va Juma kunlari "
             f"soat {schedule_text} da uyga vazifalar shu guruhga yuboriladi.\n\n"
-            "Joriy vazifani ko'rish: /homework"
+            "Joriy vazifa: /homework\n"
+            "Barcha jadval: /status"
         )
 
 
@@ -125,6 +129,39 @@ async def homework_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     else:
         day_label = WEEKDAY_LABELS_UZ.get(weekday, weekday)
         await message.reply_text(f"({day_label} uchun)\n\n{content}")
+
+
+def _strip_homework_header(content: str) -> str:
+    lines = content.strip().splitlines()
+    if lines and lines[0].strip().lower() == "homework":
+        return "\n".join(lines[1:]).strip()
+    return content.strip()
+
+
+async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Show the full Mon/Wed/Fri schedule and all configured homeworks."""
+    chat = update.effective_chat
+    message = update.effective_message
+    if chat is None or message is None:
+        return
+
+    settings = _get_settings(context)
+    _register_chat(settings, chat)
+    sync_homeworks_from_json(settings.db_path, settings.homeworks_file)
+    all_hw = get_all_homeworks(settings.db_path)
+
+    schedule_time = f"{settings.send_hour:02d}:{settings.send_minute:02d}"
+    sections = [
+        "📅 Dars va uyga vazifalar jadvali",
+        f"⏰ Yuborish vaqti: Dushanba, Chorshanba, Juma — {schedule_time} ({settings.timezone_name})",
+    ]
+    for day in VALID_WEEKDAYS:
+        day_label = WEEKDAY_LABELS_UZ.get(day, day.title())
+        raw = all_hw.get(day)
+        body = _strip_homework_header(raw) if raw else "(kiritilmagan)"
+        sections.append(f"\n📌 {day_label}:\n{body}")
+
+    await message.reply_text("\n".join(sections))
 
 
 async def track_my_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -209,6 +246,7 @@ async def post_init(application: Application[Any, Any, Any, Any, Any, Any]) -> N
         BotCommand("start", "Uyga vazifalarga obuna bo'lish"),
         BotCommand("homework", "Joriy uyga vazifani ko'rish"),
         BotCommand("vazifa", "Joriy uyga vazifani ko'rish"),
+        BotCommand("status", "Barcha dars jadvalini ko'rish"),
         BotCommand("stop", "Obunani bekor qilish"),
     ]
     await application.bot.set_my_commands(commands)
@@ -225,6 +263,7 @@ def build_application(settings: Settings) -> Application[Any, Any, Any, Any, Any
     application.add_handler(CommandHandler(["start", "register"], start_command))
     application.add_handler(CommandHandler("stop", stop_command))
     application.add_handler(CommandHandler(["homework", "vazifa"], homework_command))
+    application.add_handler(CommandHandler("status", status_command))
     application.add_handler(
         ChatMemberHandler(track_my_chat_member, ChatMemberHandler.MY_CHAT_MEMBER)
     )
