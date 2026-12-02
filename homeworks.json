@@ -1,6 +1,6 @@
 {
   "schedule": {
-    "start_date": "2026-11-30",
+    "start_date": "2026-12-02",
     "weekdays": [0, 2, 4],
     "vocab_start": 19,
     "vocab_step": 2,

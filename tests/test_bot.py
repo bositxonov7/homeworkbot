@@ -33,7 +33,7 @@ def _make_settings(tmp_path: Path, overrides: dict | None = None) -> Settings:
         json.dumps(
             {
                 "schedule": {
-                    "start_date": "2026-11-30",
+                    "start_date": "2026-12-02",
                     "weekdays": [0, 2, 4],
                     "vocab_start": 19,
                     "vocab_step": 2,
@@ -62,32 +62,34 @@ def _make_settings(tmp_path: Path, overrides: dict | None = None) -> Settings:
 def test_automatic_mwf_progression_and_non_lesson_days(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
 
-    mon = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 11, 30))
-    tue = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 1))
+    before_start = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 1))
     wed = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 2))
+    thu = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 3))
     fri = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 4))
     next_mon = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 7))
+    next_wed = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 9))
 
-    assert tue is None
-    assert mon is not None and mon.content == (
+    assert before_start is None
+    assert thu is None
+    assert wed is not None and wed.content == (
         "Homework\n\n"
         "• Vocabulary: 19-20 unitlar\n"
         "• Reading: 36-37-38-39 betlar\n"
         "• Grammar: revision"
     )
-    assert wed is not None and wed.content == (
+    assert fri is not None and fri.content == (
         "Homework\n\n"
         "• Vocabulary: 21-22 unitlar\n"
         "• Reading: 40-41-42-43 betlar\n"
         "• Grammar: revision"
     )
-    assert fri is not None and fri.content == (
+    assert next_mon is not None and next_mon.content == (
         "Homework\n\n"
         "• Vocabulary: 23-24 unitlar\n"
         "• Reading: 44-45-46-47 betlar\n"
         "• Grammar: revision"
     )
-    assert next_mon is not None and next_mon.content == (
+    assert next_wed is not None and next_wed.content == (
         "Homework\n\n"
         "• Vocabulary: 25-26 unitlar\n"
         "• Reading: 48-49-50-51 betlar\n"
@@ -98,23 +100,26 @@ def test_automatic_mwf_progression_and_non_lesson_days(tmp_path: Path) -> None:
 def test_date_override_replaces_single_day_without_breaking_progression(tmp_path: Path) -> None:
     settings = _make_settings(
         tmp_path,
-        overrides={"2026-12-02": {"title": "Homework", "items": ["Mock Exam preparation"]}},
+        overrides={"2026-12-04": {"title": "Homework", "items": ["Mock Exam preparation"]}},
     )
 
     wed = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 2))
     fri = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 4))
+    mon = get_lesson_for_date(settings.homeworks_file, datetime.date(2026, 12, 7))
 
-    assert wed is not None and wed.is_override is True
-    assert "Mock Exam preparation" in wed.content
-    assert fri is not None and fri.is_override is False
-    assert "Vocabulary: 23-24 unitlar" in fri.content
+    assert wed is not None and wed.is_override is False
+    assert "Vocabulary: 19-20 unitlar" in wed.content
+    assert fri is not None and fri.is_override is True
+    assert "Mock Exam preparation" in fri.content
+    assert mon is not None and mon.is_override is False
+    assert "Vocabulary: 23-24 unitlar" in mon.content
 
-    upcoming = get_upcoming_lessons(settings.homeworks_file, datetime.date(2026, 11, 30), count=4)
+    upcoming = get_upcoming_lessons(settings.homeworks_file, datetime.date(2026, 12, 2), count=4)
     assert [u.target_date.isoformat() for u in upcoming] == [
-        "2026-11-30",
         "2026-12-02",
         "2026-12-04",
         "2026-12-07",
+        "2026-12-09",
     ]
 
 
@@ -149,8 +154,8 @@ def test_broadcast_sends_deduplicates_and_deactivates_forbidden(tmp_path: Path) 
     assert res1.failed == 1
     assert res1.skipped_already_sent == 0
     assert [cid for cid, _ in sent_messages] == [-100111, 222]
-    assert "Vocabulary: 21-22 unitlar" in sent_messages[0][1]
-    assert "Reading: 40-41-42-43 betlar" in sent_messages[0][1]
+    assert "Vocabulary: 19-20 unitlar" in sent_messages[0][1]
+    assert "Reading: 36-37-38-39 betlar" in sent_messages[0][1]
 
     # Blocked user deactivated
     active_ids = [r["chat_id"] for r in get_active_recipients(settings.db_path)]

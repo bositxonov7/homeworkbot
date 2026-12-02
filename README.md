@@ -3,9 +3,9 @@
 Dushanba, Chorshanba va Juma kunlari soat **12:00** (`Asia/Tashkent`) da uyga vazifalar ro'yxatini guruhlarga va obuna bo'lgan foydalanuvchilarga avtomatik yuboruvchi Telegram bot.
 
 ## Avtomatik dars tartibi (`homeworks.json`)
-- **Dushanba (`2026-11-30`):** Vocabulary `19-20 unitlar`, Reading `36-37-38-39 betlar`, Grammar `revision`
-- **Chorshanba (`2026-12-02`):** Vocabulary `21-22 unitlar`, Reading `40-41-42-43 betlar`, Grammar `revision`
-- **Juma (`2026-12-04`):** Vocabulary `23-24 unitlar`, Reading `44-45-46-47 betlar`, Grammar `revision`
+- **Chorshanba (`2026-12-02`):** Vocabulary `19-20 unitlar`, Reading `36-37-38-39 betlar`, Grammar `revision`
+- **Juma (`2026-12-04`):** Vocabulary `21-22 unitlar`, Reading `40-41-42-43 betlar`, Grammar `revision`
+- **Dushanba (`2026-12-07`):** Vocabulary `23-24 unitlar`, Reading `44-45-46-47 betlar`, Grammar `revision`
 - Har keyingi dars kunida **Vocabulary +2 unit**, **Reading +4 bet**, **Grammar: revision** avtomatik oshib boradi.
 
 ## Bot buyruqlari
