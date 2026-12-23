@@ -1,8 +1,11 @@
 {
-  "start_date": "2026-12-23",
+  "anchor_date": "2026-12-23",
   "book": "Vocabulary",
-  "units": [33, 34],
-  "pages": [64, 67],
+  "unit_start": 33,
+  "unit_end": 34,
+  "page_start": 64,
+  "page_end": 67,
   "step_units": 2,
-  "step_pages": 4
+  "step_pages": 4,
+  "days": ["Mon", "Wed", "Fri"]
 }
