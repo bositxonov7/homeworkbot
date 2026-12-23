@@ -1,13 +1,8 @@
 {
-  "schedule": {
-    "start_date": "2026-12-02",
-    "weekdays": [0, 2, 4],
-    "vocab_start": 19,
-    "vocab_step": 2,
-    "reading_start": 36,
-    "reading_step": 4,
-    "grammar": "revision",
-    "title": "Homework"
-  },
-  "overrides": {}
+  "start_date": "2026-12-23",
+  "book": "Vocabulary",
+  "units": [33, 34],
+  "pages": [64, 67],
+  "step_units": 2,
+  "step_pages": 4
 }
